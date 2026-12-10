@@ -58,7 +58,7 @@ class CctvAlertProvider extends ChangeNotifier {
 
   Future<void> acknowledgeAlert(String alertId, String userName) async {
     try {
-      await _apiClient.post(
+      await _apiClient.patch(
         AppConfig.acknowledgeAlertEndpoint.replaceAll('{id}', alertId),
         data: {'acknowledgedBy': userName},
       );

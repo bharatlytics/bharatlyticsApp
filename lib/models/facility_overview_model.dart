@@ -28,7 +28,7 @@ class FacilityOverviewModel {
   factory FacilityOverviewModel.sample() {
     return FacilityOverviewModel(
       facilityId: 'plant_1',
-      facilityName: 'Huber+Suhner — Main Plant 1',
+      facilityName: 'Main Production Plant 1',
       address: 'Plot 45, Sector 8, Industrial Estate',
       totalEmployeesPresent: 142,
       activeVisitors: 8,

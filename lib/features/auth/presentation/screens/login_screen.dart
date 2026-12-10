@@ -1,10 +1,12 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
-import '../../../../core/constants/app_constants.dart';
+import '../../../../core/config/app_config.dart';
 import '../../../../core/security/device_fingerprint_service.dart';
 import '../../../../providers/auth_provider.dart';
-import '../../../main_shell.dart';
+import '../../../../providers/employee_provider.dart';
+import '../../../vms/presentation/screens/kiosk_setup_screen.dart';
+import 'auth_gate.dart';
 import '../widgets/cyber_text_field.dart';
 import '../widgets/particle_canvas_background.dart';
 import '../widgets/segmented_identity_tab.dart';
@@ -23,10 +25,10 @@ class _LoginScreenState extends State<LoginScreen> {
   int _resetStep = 1;
 
   // Form Controllers
-  final _emailController = TextEditingController(text: 'admin@bharatlytics.com');
-  final _passwordController = TextEditingController(text: 'Admin@123');
-  final _deviceUsernameController = TextEditingController(text: 'kiosk-gate-01');
-  final _devicePasswordController = TextEditingController(text: 'terminalPass123');
+  final _emailController = TextEditingController();
+  final _passwordController = TextEditingController();
+  final _deviceUsernameController = TextEditingController();
+  final _devicePasswordController = TextEditingController();
   final _resetCodeController = TextEditingController();
   final _newPasswordController = TextEditingController();
 
@@ -36,8 +38,63 @@ class _LoginScreenState extends State<LoginScreen> {
   int _loginStage = -1;
   Timer? _stageTimer;
 
-  // Zero-Trust Geolocation Telemetry
-  final Map<String, dynamic> _locationData = DeviceFingerprintService.mockLocationTelemetry();
+  @override
+  void initState() {
+    super.initState();
+    // Silently acquire device telemetry and GPS in the background (no visible UI clutter)
+    _acquireSilentLocation();
+    // Explain a server-side sign-out (expired, locked, superseded, QR rotated).
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final auth = context.read<AuthProvider>();
+      final reason = auth.sessionEndReason;
+      if (reason != null) {
+        setState(() => _errorMessage = reason);
+        auth.clearSessionEndReason();
+      }
+    });
+  }
+
+  void _openQrSignIn() {
+    Navigator.of(context).push(MaterialPageRoute(builder: (_) => const KioskSetupScreen()));
+  }
+
+  /// Confirm taking over a terminal session that is live on another device.
+  Future<bool?> _confirmSessionTransfer(String message, Object? lastActiveSecondsAgo) {
+    final ago = lastActiveSecondsAgo is num && lastActiveSecondsAgo < 3600
+        ? ' (last active ${lastActiveSecondsAgo}s ago)'
+        : '';
+    return showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        title: const Row(children: [
+          Icon(Icons.phonelink_lock_rounded, color: Color(0xFFD97706), size: 22),
+          SizedBox(width: 8),
+          Expanded(child: Text('Terminal active elsewhere', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800))),
+        ]),
+        content: Text(
+          '$message$ago\n\nTransfer it to this device? The other device will be signed out immediately.',
+          style: const TextStyle(fontSize: 13),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF4F46E5), foregroundColor: Colors.white),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Transfer here'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _acquireSilentLocation() async {
+    try {
+      await DeviceFingerprintService.acquireDeviceLocation();
+    } catch (_) {}
+  }
 
   @override
   void dispose() {
@@ -52,51 +109,40 @@ class _LoginScreenState extends State<LoginScreen> {
   }
 
   Future<void> _handleAuthenticate() async {
+    final email = _emailController.text.trim();
+    final pass = _passwordController.text;
+
+    if (_mode == 'login' && (email.isEmpty || pass.isEmpty)) {
+      setState(() {
+        _errorMessage = 'Please enter your work email and password.';
+      });
+      return;
+    }
+
+    if (_mode == 'device' &&
+        (_deviceUsernameController.text.trim().isEmpty || _devicePasswordController.text.isEmpty)) {
+      setState(() {
+        _errorMessage = 'Please enter the terminal hardware ID and security key.';
+      });
+      return;
+    }
+
     setState(() {
       _errorMessage = null;
       _successMessage = null;
       _loginStage = 0;
     });
 
-    int step = 0;
-    _stageTimer?.cancel();
-    _stageTimer = Timer.periodic(const Duration(milliseconds: 400), (timer) async {
-      if (!mounted) {
-        timer.cancel();
-        return;
-      }
-      step++;
-      if (step < kEnterpriseAuthStages.length) {
-        setState(() => _loginStage = step);
-      } else {
-        timer.cancel();
-        await _executeAuthentication();
-      }
-    });
-  }
-
-  Future<void> _executeAuthentication() async {
-    final authProvider = context.read<AuthProvider>();
-    bool success = false;
-
-    if (_mode == 'login') {
-      success = await authProvider.login(
-        email: _emailController.text.trim(),
-        password: _passwordController.text,
-      );
-    } else if (_mode == 'device') {
-      success = await authProvider.login(
-        email: _deviceUsernameController.text.trim(),
-        password: _devicePasswordController.text,
-      );
-    } else if (_mode == 'reset') {
+    if (_mode == 'reset') {
+      await Future.delayed(const Duration(milliseconds: 500));
+      if (!mounted) return;
       setState(() {
         _loginStage = -1;
         if (_resetStep == 1) {
-          _successMessage = 'Security authorization code dispatched to your registered email.';
+          _successMessage = 'Authorization code dispatched to your registered email.';
           _resetStep = 2;
         } else {
-          _successMessage = 'Credentials updated. You may now authenticate.';
+          _successMessage = 'Credentials updated. You may now sign in.';
           _mode = 'login';
           _resetStep = 1;
         }
@@ -104,311 +150,402 @@ class _LoginScreenState extends State<LoginScreen> {
       return;
     }
 
+    final authProvider = context.read<AuthProvider>();
+
+    // Start visual stage ticker
+    int currentStep = 0;
+    _stageTimer?.cancel();
+    _stageTimer = Timer.periodic(const Duration(milliseconds: 220), (timer) {
+      if (!mounted) {
+        timer.cancel();
+        return;
+      }
+      if (currentStep < kEnterpriseAuthStages.length - 1) {
+        currentStep++;
+        setState(() => _loginStage = currentStep);
+      }
+    });
+
+    bool success = false;
+    if (_mode == 'login') {
+      success = await authProvider.login(
+        email: email,
+        password: pass,
+      );
+    } else if (_mode == 'device') {
+      var res = await authProvider.loginWithDeviceCredentials(
+        deviceUsername: _deviceUsernameController.text.trim(),
+        devicePassword: _devicePasswordController.text,
+      );
+      // Terminal is live on another device — confirm the takeover, then retry.
+      if (res['alreadyActive'] == true && mounted) {
+        _stageTimer?.cancel();
+        setState(() => _loginStage = -1);
+        final transfer = await _confirmSessionTransfer(
+          res['message']?.toString() ?? 'This terminal is active on another device.',
+          res['lastActiveSecondsAgo'],
+        );
+        if (transfer == true) {
+          res = await authProvider.loginWithDeviceCredentials(
+            deviceUsername: _deviceUsernameController.text.trim(),
+            devicePassword: _devicePasswordController.text,
+            forceTransfer: true,
+          );
+        }
+      }
+      success = res['success'] == true;
+    }
+
+    _stageTimer?.cancel();
     if (!mounted) return;
 
-    if (success) {
+    if (success && authProvider.isAuthenticated) {
+      try {
+        context.read<EmployeeProvider>().clearWorkforce();
+      } catch (_) {}
       setState(() => _loginStage = -1);
-      Navigator.of(context).pushReplacement(
-        MaterialPageRoute(builder: (_) => const MainShell()),
+      // Land under AuthGate (not a bare screen) so a server-side sign-out
+      // (expired / locked / superseded) reactively returns to this login.
+      Navigator.of(context).pushAndRemoveUntil(
+        MaterialPageRoute(builder: (_) => const AuthGate()),
+        (route) => false,
       );
     } else {
       setState(() {
         _loginStage = -1;
-        _errorMessage = authProvider.errorMessage ?? 'Invalid credentials. Please verify your access authorization.';
+        _errorMessage = authProvider.errorMessage ?? 'Authentication failed. Please check your credentials.';
       });
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    final authProvider = context.watch<AuthProvider>();
     final isStagedLoading = _loginStage >= 0;
+    final screenWidth = MediaQuery.of(context).size.width;
+    final isMobile = screenWidth < 600;
 
     return Scaffold(
-      backgroundColor: const Color(0xFFF8FAFC),
+      backgroundColor: Colors.white,
       body: ParticleCanvasBackground(
+        nodeCount: isMobile ? 18 : 24,
         child: SafeArea(
-          child: Center(
+          child: ScrollConfiguration(
+            behavior: const ScrollBehavior().copyWith(scrollbars: false),
             child: SingleChildScrollView(
-              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
-              child: ConstrainedBox(
-                constraints: const ConstrainedBoxConstraints(maxWidth: 440),
-                child: Container(
-                  decoration: BoxDecoration(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.circular(16),
-                    border: Border.all(color: const Color(0xFFE2E8F0), width: 1),
-                    boxShadow: [
-                      BoxShadow(
-                        color: const Color(0xFF0F172A).withOpacity(0.06),
-                        blurRadius: 24,
-                        offset: const Offset(0, 10),
-                      ),
-                    ],
-                  ),
-                  padding: const EdgeInsets.all(28),
+              physics: const ClampingScrollPhysics(),
+              padding: EdgeInsets.symmetric(
+                horizontal: isMobile ? 18 : 28,
+                vertical: isMobile ? 12 : 24,
+              ),
+              child: Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 390),
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      // Brand Logo Header
+                      SizedBox(height: isMobile ? 4 : 12),
+
+                      // Official Bharatlytics Logo (Compact Enterprise Scale)
                       Center(
-                        child: Container(
-                          width: 54,
-                          height: 54,
-                          decoration: BoxDecoration(
-                            gradient: const LinearGradient(
-                              colors: [Color(0xFF4338CA), Color(0xFF6366F1)],
-                              begin: Alignment.topLeft,
-                              end: Alignment.bottomRight,
-                            ),
-                            borderRadius: BorderRadius.circular(14),
-                            boxShadow: [
-                              BoxShadow(
-                                color: const Color(0xFF4338CA).withOpacity(0.3),
-                                blurRadius: 12,
-                                offset: const Offset(0, 4),
-                              ),
-                            ],
-                          ),
-                          child: const Icon(
-                            Icons.hub_outlined,
-                            size: 28,
-                            color: Colors.white,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(height: 14),
-
-                      // Platform Name
-                      const Text(
-                        AppConstants.appName,
-                        textAlign: TextAlign.center,
-                        style: TextStyle(
-                          fontSize: 21,
-                          fontWeight: FontWeight.w900,
-                          letterSpacing: 1.8,
-                          color: Color(0xFF0F172A),
-                        ),
-                      ),
-                      const SizedBox(height: 6),
-
-                      // AI-Powered Badge
-                      Center(
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3.5),
-                          decoration: BoxDecoration(
-                            color: const Color(0xFFEEF2FF),
-                            borderRadius: BorderRadius.circular(20),
-                            border: Border.all(color: const Color(0xFFC7D2FE), width: 1),
-                          ),
-                          child: const Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Icon(Icons.auto_awesome, size: 12, color: Color(0xFF4338CA)),
-                              SizedBox(width: 5),
-                              Text(
-                                AppConstants.appSubBadge,
-                                style: TextStyle(
-                                  fontSize: 9.5,
-                                  fontWeight: FontWeight.w800,
-                                  letterSpacing: 0.5,
-                                  color: Color(0xFF4338CA),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                      const SizedBox(height: 6),
-
-                      // Subtitle
-                      const Text(
-                        AppConstants.appTagline,
-                        textAlign: TextAlign.center,
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w600,
-                          color: Color(0xFF64748B),
-                        ),
-                      ),
-                      const SizedBox(height: 24),
-
-                      // ── High-Tech Staged Authentication Progress Loader ──
-                      if (isStagedLoading) ...[
-                        StagedAuthenticationLoader(stageIndex: _loginStage),
-                      ] else ...[
-                        // Mode Tabs (User Access | Hardware Kiosk | Reset Access)
-                        SegmentedIdentityTab(
-                          activeMode: _mode,
-                          onModeChanged: (mode) {
-                            setState(() {
-                              _mode = mode;
-                              _errorMessage = null;
-                              _successMessage = null;
-                              _resetStep = 1;
-                            });
-                          },
-                        ),
-                        const SizedBox(height: 20),
-
-                        // Input Form
-                        if (_mode == 'login') _buildUserFields(),
-                        if (_mode == 'device') _buildDeviceFields(),
-                        if (_mode == 'reset') _buildResetFields(),
-
-                        const SizedBox(height: 14),
-
-                        // Error Banner
-                        if (_errorMessage != null) ...[
-                          Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                            margin: const EdgeInsets.only(bottom: 12),
-                            decoration: BoxDecoration(
-                              color: const Color(0xFFFFF1F2),
-                              borderRadius: BorderRadius.circular(9),
-                              border: Border.all(color: const Color(0xFFFECDD3)),
-                            ),
-                            child: Row(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                const Icon(Icons.warning_amber_rounded, size: 16, color: Color(0xFFE11D48)),
-                                const SizedBox(width: 8),
-                                Expanded(
-                                  child: Text(
-                                    _errorMessage!,
-                                    style: const TextStyle(fontSize: 12, color: Color(0xFF9F1239), fontWeight: FontWeight.w600),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ],
-
-                        // Success Banner
-                        if (_successMessage != null) ...[
-                          Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                            margin: const EdgeInsets.only(bottom: 12),
-                            decoration: BoxDecoration(
-                              color: const Color(0xFFF0FDF4),
-                              borderRadius: BorderRadius.circular(9),
-                              border: Border.all(color: const Color(0xFFBBF7D0)),
-                            ),
-                            child: Row(
-                              children: [
-                                const Icon(Icons.check_circle_outline, size: 16, color: Color(0xFF16A34A)),
-                                const SizedBox(width: 8),
-                                Expanded(
-                                  child: Text(
-                                    _successMessage!,
-                                    style: const TextStyle(fontSize: 12, color: Color(0xFF15803D), fontWeight: FontWeight.w600),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ],
-
-                        // Zero-Trust Geolocation Locking Banner
-                        if (_mode != 'reset') ...[
-                          Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
-                            margin: const EdgeInsets.only(bottom: 14),
-                            decoration: BoxDecoration(
-                              color: const Color(0xFFF0FDF4),
-                              borderRadius: BorderRadius.circular(9),
-                              border: Border.all(color: const Color(0xFFBBF7D0)),
-                            ),
-                            child: Row(
-                              children: [
-                                const Icon(Icons.location_on, size: 14, color: Color(0xFF16A34A)),
-                                const SizedBox(width: 6),
-                                Expanded(
-                                  child: Text(
-                                    'Location locked · ${_locationData["latitude"]}, ${_locationData["longitude"]} · ±12m · GPS',
-                                    style: const TextStyle(
-                                      fontSize: 11,
-                                      fontWeight: FontWeight.w700,
-                                      color: Color(0xFF15803D),
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ],
-
-                        // Submit Button
-                        ElevatedButton(
-                          onPressed: authProvider.isLoading ? null : _handleAuthenticate,
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: const Color(0xFF0F172A),
-                            foregroundColor: Colors.white,
-                            padding: const EdgeInsets.symmetric(vertical: 14),
-                            elevation: 0,
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(9),
-                            ),
-                          ),
-                          child: Row(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              Text(
-                                _mode == 'login'
-                                    ? 'Authenticate Gateway'
-                                    : (_mode == 'device'
-                                        ? 'Authorize Kiosk Terminal'
-                                        : (_resetStep == 1 ? 'Dispatch Reset Code' : 'Update Credentials')),
-                                style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w800),
-                              ),
-                              const SizedBox(width: 8),
-                              const Icon(Icons.arrow_forward, size: 15),
-                            ],
-                          ),
-                        ),
-
-                        const SizedBox(height: 20),
-
-                        // Security Footer
-                        const Column(
+                        child: Stack(
+                          alignment: Alignment.center,
                           children: [
-                            Row(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              children: [
-                                Icon(Icons.verified_user_outlined, size: 13, color: Color(0xFF059669)),
-                                SizedBox(width: 5),
-                                Text(
-                                  'SuperAdmin Managed Architecture • Zero-Trust Mode',
-                                  style: TextStyle(
-                                    fontSize: 11,
-                                    fontWeight: FontWeight.w700,
-                                    color: Color(0xFF059669),
+                            // Soft ambient luminous halo behind the transparent PNG
+                            Container(
+                              width: isMobile ? 105 : 120,
+                              height: isMobile ? 105 : 120,
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                boxShadow: [
+                                  BoxShadow(
+                                    color: const Color(0xFF6366F1).withValues(alpha: 0.16),
+                                    blurRadius: 28,
+                                    spreadRadius: 4,
                                   ),
-                                ),
-                              ],
+                                  BoxShadow(
+                                    color: const Color(0xFF0284C7).withValues(alpha: 0.10),
+                                    blurRadius: 18,
+                                    spreadRadius: 2,
+                                  ),
+                                ],
+                              ),
                             ),
-                            SizedBox(height: 4),
-                            Text(
-                              'Public registration disabled. Unauthorized attempts are cryptographically audited.',
-                              textAlign: TextAlign.center,
-                              style: TextStyle(
-                                fontSize: 10,
-                                color: Color(0xFF94A3B8),
+                            // Pure transparent PNG logo
+                            Image.asset(
+                              'assets/images/bharatlytics_logo.png',
+                              width: isMobile ? 120 : 135,
+                              height: isMobile ? 120 : 135,
+                              fit: BoxFit.contain,
+                              errorBuilder: (_, __, ___) => Image.asset(
+                                'assets/images/platform_logo.png',
+                                width: isMobile ? 120 : 135,
+                                height: isMobile ? 120 : 135,
+                                fit: BoxFit.contain,
+                                errorBuilder: (_, __, ___) => const Icon(
+                                  Icons.hub_outlined,
+                                  size: 56,
+                                  color: Color(0xFF4F46E5),
+                                ),
                               ),
                             ),
                           ],
                         ),
+                      ),
+                      const SizedBox(height: 10),
+
+                      // Enterprise Compact Form Surface Card
+                      Container(
+                        decoration: BoxDecoration(
+                          color: Colors.white,
+                          borderRadius: BorderRadius.circular(16),
+                          border: Border.all(
+                            color: const Color(0xFFE2E8F0),
+                            width: 1.0,
+                          ),
+                          boxShadow: [
+                            BoxShadow(
+                              color: const Color(0xFF0F172A).withValues(alpha: 0.04),
+                              blurRadius: 16,
+                              offset: const Offset(0, 4),
+                            ),
+                          ],
+                        ),
+                        padding: EdgeInsets.symmetric(
+                          horizontal: isMobile ? 16 : 20,
+                          vertical: isMobile ? 16 : 20,
+                        ),
+                        child: AutofillGroup(
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+
+                          // ── Staged Authentication Progress Loader ──
+                          if (isStagedLoading) ...[
+                            StagedAuthenticationLoader(stageIndex: _loginStage),
+                          ] else ...[
+                            // Mode Tabs (Employee | Kiosk | Reset)
+                            SegmentedIdentityTab(
+                              activeMode: _mode,
+                              onModeChanged: (mode) {
+                                setState(() {
+                                  _mode = mode;
+                                  _errorMessage = null;
+                                  _successMessage = null;
+                                  _resetStep = 1;
+                                });
+                              },
+                            ),
+                            const SizedBox(height: 12),
+
+                            // One-tap device sign-in: door controller / kiosk Login QR.
+                            if (_mode == 'login') ...[
+                              SizedBox(
+                                height: 42,
+                                child: OutlinedButton.icon(
+                                  style: OutlinedButton.styleFrom(
+                                    foregroundColor: const Color(0xFF4F46E5),
+                                    side: const BorderSide(color: Color(0xFFC7D2FE)),
+                                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(9)),
+                                  ),
+                                  onPressed: _openQrSignIn,
+                                  icon: const Icon(Icons.qr_code_scanner_rounded, size: 18),
+                                  label: const Text(
+                                    'Scan device QR (door terminal / gate kiosk)',
+                                    style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(height: 12),
+                            ],
+
+                            // Animated Form Fields Container (Smooth size transition, prevents layout pop)
+                            AnimatedSize(
+                              duration: const Duration(milliseconds: 220),
+                              curve: Curves.easeInOut,
+                              alignment: Alignment.topCenter,
+                              child: KeyedSubtree(
+                                key: ValueKey('$_mode-$_resetStep'),
+                                child: _buildCurrentFormFields(),
+                              ),
+                            ),
+
+                          const SizedBox(height: 12),
+
+                          // Error Banner
+                          if (_errorMessage != null) ...[
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                              margin: const EdgeInsets.only(bottom: 10),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFFFF1F2),
+                                borderRadius: BorderRadius.circular(8),
+                                border: Border.all(color: const Color(0xFFFECDD3)),
+                              ),
+                              child: Row(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  const Icon(Icons.warning_amber_rounded, size: 15, color: Color(0xFFE11D48)),
+                                  const SizedBox(width: 6),
+                                  Expanded(
+                                    child: Text(
+                                      _errorMessage!,
+                                      style: const TextStyle(
+                                        fontSize: 11.5,
+                                        color: Color(0xFF9F1239),
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+
+                          // Success Banner
+                          if (_successMessage != null) ...[
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                              margin: const EdgeInsets.only(bottom: 10),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFF0FDF4),
+                                borderRadius: BorderRadius.circular(8),
+                                border: Border.all(color: const Color(0xFFBBF7D0)),
+                              ),
+                              child: Row(
+                                children: [
+                                  const Icon(Icons.check_circle_outline, size: 15, color: Color(0xFF16A34A)),
+                                  const SizedBox(width: 6),
+                                  Expanded(
+                                    child: Text(
+                                      _successMessage!,
+                                      style: const TextStyle(
+                                        fontSize: 11.5,
+                                        color: Color(0xFF15803D),
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+
+                          // High-Impact Compact Enterprise Submit Button
+                          Container(
+                            decoration: BoxDecoration(
+                              borderRadius: BorderRadius.circular(9),
+                              gradient: const LinearGradient(
+                                colors: [Color(0xFF4338CA), Color(0xFF2563EB), Color(0xFF0284C7)],
+                                begin: Alignment.centerLeft,
+                                end: Alignment.centerRight,
+                              ),
+                              boxShadow: [
+                                BoxShadow(
+                                  color: const Color(0xFF4F46E5).withValues(alpha: 0.22),
+                                  blurRadius: 10,
+                                  offset: const Offset(0, 2.5),
+                                ),
+                              ],
+                            ),
+                            child: ElevatedButton(
+                              onPressed: isStagedLoading ? null : () => _handleAuthenticate(),
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: Colors.transparent,
+                                shadowColor: Colors.transparent,
+                                foregroundColor: Colors.white,
+                                padding: const EdgeInsets.symmetric(vertical: 11),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(9),
+                                ),
+                              ),
+                              child: Row(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  Text(
+                                    _mode == 'login'
+                                        ? 'Sign In to Workspace'
+                                        : (_mode == 'device'
+                                            ? 'Authorize Terminal'
+                                            : (_resetStep == 1
+                                                ? 'Dispatch Reset Code'
+                                                : 'Update Credentials')),
+                                    style: const TextStyle(
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.w700,
+                                      letterSpacing: 0.2,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 6),
+                                  const Icon(Icons.arrow_forward_rounded, size: 14.5),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ],
                       ],
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 14),
+
+                // Bottom Platform Tagline
+                Center(
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Container(
+                        width: 4.5,
+                        height: 4.5,
+                        decoration: const BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: Color(0xFF4338CA),
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      const Text(
+                        'INDUSTRIAL AI PLATFORM',
+                        style: TextStyle(
+                          fontSize: 9.5,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: 1.6,
+                          color: Color(0xFF64748B),
+                        ),
+                      ),
                     ],
                   ),
                 ),
-              ),
+                const SizedBox(height: 3),
+                const Center(
+                  child: Text(
+                    'v${AppConfig.appVersion}',
+                    style: TextStyle(
+                      fontSize: 9,
+                      fontWeight: FontWeight.w600,
+                      color: Color(0xFF94A3B8),
+                      letterSpacing: 0.4,
+                    ),
+                  ),
+                ),
+                SizedBox(height: isMobile ? 8 : 16),
+              ],
             ),
+          ),
           ),
         ),
       ),
-    );
+    ),
+  ),
+);
+}
+
+  Widget _buildCurrentFormFields() {
+    if (_mode == 'login') return _buildUserFields();
+    if (_mode == 'device') return _buildDeviceFields();
+    if (_mode == 'reset') return _buildResetFields();
+    return const SizedBox.shrink();
   }
 
   Widget _buildUserFields() {
@@ -416,18 +553,23 @@ class _LoginScreenState extends State<LoginScreen> {
       children: [
         CyberTextField(
           controller: _emailController,
-          label: 'Email Address or Registered Phone',
+          label: 'Work Email or Mobile',
           hint: 'user@enterprise.com or +91...',
           prefixIcon: Icons.mail_outline,
           keyboardType: TextInputType.emailAddress,
+          textInputAction: TextInputAction.next,
+          autofillHints: const [AutofillHints.email, AutofillHints.username],
         ),
-        const SizedBox(height: 14),
+        const SizedBox(height: 9),
         CyberTextField(
           controller: _passwordController,
           label: 'Password',
           hint: '••••••••••••',
           prefixIcon: Icons.lock_outline,
           isPassword: true,
+          textInputAction: TextInputAction.done,
+          autofillHints: const [AutofillHints.password],
+          onSubmitted: (_) => _handleAuthenticate(),
         ),
       ],
     );
@@ -435,20 +577,53 @@ class _LoginScreenState extends State<LoginScreen> {
 
   Widget _buildDeviceFields() {
     return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        SizedBox(
+          height: 44,
+          child: ElevatedButton.icon(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: const Color(0xFF4F46E5),
+              foregroundColor: Colors.white,
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(9)),
+              elevation: 0,
+            ),
+            onPressed: _openQrSignIn,
+            icon: const Icon(Icons.qr_code_scanner_rounded, size: 18),
+            label: const Text(
+              'Scan Login QR (door controller or kiosk)',
+              style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+            ),
+          ),
+        ),
+        const SizedBox(height: 10),
+        const Row(
+          children: [
+            Expanded(child: Divider(color: Color(0xFFE2E8F0))),
+            Padding(
+              padding: EdgeInsets.symmetric(horizontal: 8),
+              child: Text('OR HW CREDENTIALS', style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: Color(0xFF94A3B8))),
+            ),
+            Expanded(child: Divider(color: Color(0xFFE2E8F0))),
+          ],
+        ),
+        const SizedBox(height: 10),
         CyberTextField(
           controller: _deviceUsernameController,
           label: 'Terminal / Kiosk Device ID',
-          hint: 'kiosk-gate-01',
+          hint: 'kiosk-gate-01 or @hsgate01',
           prefixIcon: Icons.memory_outlined,
+          textInputAction: TextInputAction.next,
         ),
-        const SizedBox(height: 14),
+        const SizedBox(height: 9),
         CyberTextField(
           controller: _devicePasswordController,
           label: 'Terminal Passcode',
           hint: '••••••••',
           prefixIcon: Icons.lock_outline,
           isPassword: true,
+          textInputAction: TextInputAction.done,
+          onSubmitted: (_) => _handleAuthenticate(),
         ),
       ],
     );
@@ -461,23 +636,30 @@ class _LoginScreenState extends State<LoginScreen> {
         label: 'Registered Work Email / Mobile',
         hint: 'user@enterprise.com',
         prefixIcon: Icons.mail_outline,
+        keyboardType: TextInputType.emailAddress,
+        textInputAction: TextInputAction.done,
+        onSubmitted: (_) => _handleAuthenticate(),
       );
     }
     return Column(
       children: [
         CyberTextField(
           controller: _resetCodeController,
-          label: '6-Digit Security Authorization Code',
+          label: '6-Digit Authorization Code',
           hint: 'Enter 6-digit code...',
           prefixIcon: Icons.key_outlined,
+          keyboardType: TextInputType.number,
+          textInputAction: TextInputAction.next,
         ),
-        const SizedBox(height: 14),
+        const SizedBox(height: 9),
         CyberTextField(
           controller: _newPasswordController,
           label: 'New Enterprise Password',
           hint: 'Min. 8 characters with numbers',
           prefixIcon: Icons.lock_outline,
           isPassword: true,
+          textInputAction: TextInputAction.done,
+          onSubmitted: (_) => _handleAuthenticate(),
         ),
       ],
     );

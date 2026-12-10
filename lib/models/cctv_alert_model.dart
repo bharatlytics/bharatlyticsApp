@@ -45,14 +45,16 @@ class CctvAlertModel {
       title: json['title'] ?? json['eventDescription'] ?? 'AI Security Detection',
       eventType: json['eventType'] ?? json['type'] ?? 'intrusion',
       severity: json['severity'] ?? (json['priority'] == 'high' ? 'critical' : 'warning'),
-      cameraName: json['cameraName'] ?? json['camera']?['name'] ?? 'CAM-01 (Main Perimeter)',
+      cameraName: json['cameraName'] ?? json['meta']?['cameraName'] ?? json['camera']?['name'] ?? 'CAM-01 (Main Perimeter)',
       location: json['location'] ?? json['facility'] ?? 'Plant 1',
       timestamp: parseDate(json['timestamp'] ?? json['createdAt']),
       snapshotUrl: json['snapshotUrl'] ?? json['imageUrl'] ?? json['thumbnailUrl'],
       videoClipUrl: json['videoClipUrl'] ?? json['clipUrl'],
       isAcknowledged: json['isAcknowledged'] == true || json['status'] == 'acknowledged',
-      acknowledgedBy: json['acknowledgedBy'],
-      confidence: json['confidence'] != null ? (json['confidence'] as num).toDouble() : null,
+      acknowledgedBy: json['acknowledgedBy'] ?? json['ackByName'] ?? json['ackBy'],
+      confidence: (json['confidence'] ?? json['meta']?['confidence']) != null
+          ? ((json['confidence'] ?? json['meta']?['confidence']) as num).toDouble()
+          : null,
       licensePlate: json['licensePlate'] ?? json['plateNumber'],
       personName: json['personName'] ?? json['matchedName'],
     );

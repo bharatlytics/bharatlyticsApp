@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Cleartext (plain HTTP) is forbidden app-wide. The ONLY exception is the Access
+  Control controller's local hotspot, which the phone reaches directly over Wi-Fi
+  at a private LAN address (no TLS is possible against an ESP32 on an ad-hoc AP).
+  Everything else — the cloud API, media, websockets — must be HTTPS.
+-->
+<network-security-config>
+    <!-- Default: no cleartext anywhere; trust the system CA store only. -->
+    <base-config cleartextTrafficPermitted="false">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+
+    <!-- Local Access Control controller (ESP32 SoftAP + common LAN ranges). -->
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">192.168.4.1</domain>
+        <domain includeSubdomains="true">192.168.4.0</domain>
+        <domain includeSubdomains="true">localhost</domain>
+    </domain-config>
+</network-security-config>

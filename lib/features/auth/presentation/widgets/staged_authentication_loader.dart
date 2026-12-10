@@ -18,33 +18,33 @@ class AuthStageItem {
 const List<AuthStageItem> kEnterpriseAuthStages = [
   AuthStageItem(
     key: 'telemetry',
-    label: 'Profiling device & session',
-    hint: 'Fingerprinting hardware, network & environment',
+    label: 'Profiling device & environment',
+    hint: 'Verifying hardware fingerprint & environment',
     icon: Icons.fingerprint,
   ),
   AuthStageItem(
     key: 'geo',
-    label: 'Acquiring precise geolocation',
-    hint: 'Locking onto satellite / Wi-Fi position',
-    icon: Icons.satellite_alt_outlined,
+    label: 'Connecting to enterprise cloud',
+    hint: 'Establishing encrypted gateway connection',
+    icon: Icons.cloud_sync_outlined,
   ),
   AuthStageItem(
     key: 'verify',
     label: 'Verifying credentials',
-    hint: 'Zero-trust identity & password validation',
-    icon: Icons.qr_code_scanner,
+    hint: 'Secure identity & password validation',
+    icon: Icons.verified_user_outlined,
   ),
   AuthStageItem(
     key: 'token',
     label: 'Establishing secure session',
-    hint: 'Issuing encrypted access & refresh tokens',
+    hint: 'Issuing encrypted enterprise tokens',
     icon: Icons.key_outlined,
   ),
   AuthStageItem(
     key: 'launch',
     label: 'Preparing your workspace',
-    hint: 'Resolving roles, modules & entitlements',
-    icon: Icons.shield_outlined,
+    hint: 'Resolving assigned applications & access',
+    icon: Icons.dashboard_customize_outlined,
   ),
 ];
 
@@ -65,22 +65,29 @@ class StagedAuthenticationLoader extends StatelessWidget {
       padding: const EdgeInsets.symmetric(vertical: 8),
       child: Column(
         children: [
-          // Circular shield spinner with pulsing border
+          // Circular shield spinner with soft glow
           Container(
             width: 52,
             height: 52,
             decoration: BoxDecoration(
               color: const Color(0xFFEEF2FF),
               shape: BoxShape.circle,
-              border: Border.all(color: const Color(0xFF4338CA).withOpacity(0.3), width: 2),
+              border: Border.all(color: const Color(0xFF6366F1).withValues(alpha: 0.3), width: 2),
+              boxShadow: [
+                BoxShadow(
+                  color: const Color(0xFF6366F1).withValues(alpha: 0.15),
+                  blurRadius: 16,
+                  spreadRadius: 2,
+                ),
+              ],
             ),
             child: const Center(
-              child: Icon(Icons.shield_outlined, size: 24, color: Color(0xFF4338CA)),
+              child: Icon(Icons.shield_outlined, size: 24, color: Color(0xFF4F46E5)),
             ),
           ),
           const SizedBox(height: 12),
           const Text(
-            'Securing your session',
+            'Authenticating Session',
             style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: Color(0xFF0F172A)),
           ),
           const SizedBox(height: 4),
@@ -104,7 +111,7 @@ class StagedAuthenticationLoader extends StatelessWidget {
               widthFactor: progressFactor,
               child: Container(
                 decoration: BoxDecoration(
-                  gradient: const LinearGradient(colors: [Color(0xFF4338CA), Color(0xFF38BDF8)]),
+                  gradient: const LinearGradient(colors: [Color(0xFF4F46E5), Color(0xFF06B6D4)]),
                   borderRadius: BorderRadius.circular(4),
                 ),
               ),
@@ -124,10 +131,10 @@ class StagedAuthenticationLoader extends StatelessWidget {
                 margin: const EdgeInsets.only(bottom: 6),
                 padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
                 decoration: BoxDecoration(
-                  color: isActive ? const Color(0xFF4338CA).withOpacity(0.05) : Colors.transparent,
+                  color: isActive ? const Color(0xFFEEF2FF) : Colors.transparent,
                   borderRadius: BorderRadius.circular(8),
                   border: Border.all(
-                    color: isActive ? const Color(0xFF4338CA).withOpacity(0.2) : Colors.transparent,
+                    color: isActive ? const Color(0xFFC7D2FE) : Colors.transparent,
                   ),
                 ),
                 child: Row(
@@ -146,7 +153,7 @@ class StagedAuthenticationLoader extends StatelessWidget {
                         size: 13,
                         color: isDone
                             ? const Color(0xFF16A34A)
-                            : (isActive ? const Color(0xFF4338CA) : const Color(0xFF94A3B8)),
+                            : (isActive ? const Color(0xFF4F46E5) : const Color(0xFF94A3B8)),
                       ),
                     ),
                     const SizedBox(width: 10),
@@ -166,7 +173,7 @@ class StagedAuthenticationLoader extends StatelessWidget {
                       const SizedBox(
                         width: 12,
                         height: 12,
-                        child: CircularProgressIndicator(strokeWidth: 2, color: Color(0xFF4338CA)),
+                        child: CircularProgressIndicator(strokeWidth: 2, color: Color(0xFF4F46E5)),
                       ),
                     if (isDone)
                       const Text(
@@ -185,7 +192,7 @@ class StagedAuthenticationLoader extends StatelessWidget {
               Icon(Icons.lock_outline, size: 11, color: Color(0xFF94A3B8)),
               SizedBox(width: 4),
               Text(
-                'Zero-Trust · AES-256-GCM encrypted channel',
+                'Encrypted Session · TLS 1.3 Transport',
                 style: TextStyle(fontSize: 10, color: Color(0xFF94A3B8), fontWeight: FontWeight.w600),
               ),
             ],
