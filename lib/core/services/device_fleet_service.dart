@@ -7,6 +7,7 @@ import 'package:web_socket_channel/web_socket_channel.dart';
 import '../network/api_client.dart';
 import '../platform/client_platform.dart';
 import '../config/app_config.dart';
+import 'app_update_service.dart';
 import '../security/device_fingerprint_service.dart';
 
 /// Callbacks interface for responding to remote console operations.
@@ -47,6 +48,8 @@ class DeviceFleetService {
   // default made every kiosk in every tenant obey one device's commands).
   String? _deviceIdentifier;
   String? _deviceUsername;
+  // Commands arrive over the WebSocket and again in the heartbeat reply; run each once.
+  final List<String> _seenCommandIds = [];
 
   bool get isActive => _isActive;
   String? get deviceIdentifier => _deviceIdentifier;
@@ -261,9 +264,28 @@ class DeviceFleetService {
     }
   }
 
+  /// Tell the server how a command ended, so the Devices page shows done / failed.
+  Future<void> _ack(String? commandId, {bool ok = true, String? error}) async {
+    if (commandId == null || commandId.isEmpty) return;
+    try {
+      await _apiClient.post(
+        '/api/tenant/devices/commands/$commandId/ack',
+        data: {'status': ok ? 'executed' : 'failed', if (error != null) 'error': error},
+      );
+    } catch (e) {
+      debugPrint('[DeviceFleetService] ack failed: $e');
+    }
+  }
+
   /// Execute remote operational command from central dashboard
   Future<void> _executeRemoteCommand(Map<String, dynamic> cmd) async {
     final command = cmd['command']?.toString().toLowerCase().trim() ?? '';
+    final commandId = cmd['commandId']?.toString();
+    if (commandId != null && commandId.isNotEmpty) {
+      if (_seenCommandIds.contains(commandId)) return;
+      _seenCommandIds.add(commandId);
+      if (_seenCommandIds.length > 100) _seenCommandIds.removeAt(0);
+    }
     final message = cmd['message']?.toString() ?? 'Command dispatched from Central Security Console';
 
     debugPrint('[DeviceFleetService] ⚡ Executing remote command: $command');
@@ -310,6 +332,10 @@ class DeviceFleetService {
         );
         break;
 
+      case 'update_app':
+        unawaited(AppUpdateService().checkNow());
+        break;
+
       case 'broadcast_message':
         // 6. Administrative Broadcast
         _playAudiblePing(repeat: 2);
@@ -322,7 +348,10 @@ class DeviceFleetService {
 
       default:
         debugPrint('[DeviceFleetService] Unhandled command: $command');
+        await _ack(commandId, ok: false, error: 'Not supported by the Bharatlytics app on this device');
+        return;
     }
+    await _ack(commandId);
   }
 
   /// Play audible alert sound chimes and heavy haptic feedback pulses
@@ -363,8 +392,16 @@ class DeviceFleetService {
         'timestamp': nowUtc,
       };
 
+      // Installed app version, so the Devices page can show who is behind.
+      final appVer = await AppUpdateService().installedVersion();
+
       // 1. Primary Fleet Heartbeat to /api/tenant/devices/heartbeat
       final fleetPayload = {
+        if (appVer != null) 'appVersion': appVer['versionName'],
+        if (appVer != null) 'appBuild': appVer['versionCode'],
+        // app_update: installs uploaded versions; command_ack: confirms every command and also
+        // takes them from the heartbeat reply (so a device that was offline still gets them).
+        'capabilities': [if (appVer != null) 'app_update', 'command_ack'],
         // Server resolves the device from the device token first; the
         // identifier is only a fallback (device _id is accepted too).
         'deviceIdentifier': _deviceIdentifier ?? _userId,
@@ -393,10 +430,19 @@ class DeviceFleetService {
       };
 
       try {
-        await _apiClient.post(
+        final res = await _apiClient.post(
           AppConfig.deviceHeartbeatEndpoint,
           data: fleetPayload,
         );
+        final cmds = (res.data is Map) ? res.data['commands'] : null;
+        if (cmds is List) {
+          for (final c in cmds.whereType<Map>()) {
+            final m = Map<String, dynamic>.from(c);
+            final args = m['args'] is Map ? Map<String, dynamic>.from(m['args']) : <String, dynamic>{};
+            // Same fields the WebSocket payload carries at the top level.
+            unawaited(_executeRemoteCommand({...args, ...m}));
+          }
+        }
       } catch (err) {
         debugPrint('[DeviceFleetService] Tenant device heartbeat notice: $err');
       }

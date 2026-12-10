@@ -30,6 +30,7 @@ import io.flutter.plugin.common.MethodChannel
 class MainActivity : FlutterActivity() {
     private val channelName = "bharatlytics/device_network"
     private var channel: MethodChannel? = null
+    private var appUpdater: AppUpdater? = null
     private var hotspotCallback: ConnectivityManager.NetworkCallback? = null
     private var pendingPermissionResult: MethodChannel.Result? = null
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -37,6 +38,7 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        appUpdater = AppUpdater(this).also { it.attach(flutterEngine) }
         val ch = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, channelName)
         channel = ch
         ch.setMethodCallHandler { call, result ->
@@ -185,6 +187,8 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
+        appUpdater?.detach()
+        appUpdater = null
         releaseHotspot()
         super.onDestroy()
     }

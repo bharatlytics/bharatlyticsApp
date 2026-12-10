@@ -12,6 +12,7 @@ import '../core/security/secure_storage_service.dart';
 import '../core/services/location_trace_service.dart';
 import '../core/services/notification_service.dart';
 import '../core/services/offline_employee_service.dart';
+import '../core/services/app_update_service.dart';
 import '../models/user_model.dart';
 
 class AuthProvider extends ChangeNotifier {
@@ -311,11 +312,13 @@ class AuthProvider extends ChangeNotifier {
 
   void _startHeartbeat() {
     _heartbeatTimer?.cancel();
+    AppUpdateService().start();
     _sendHeartbeat();
     _heartbeatTimer = Timer.periodic(const Duration(seconds: 40), (_) => _sendHeartbeat());
   }
 
   void _stopHeartbeat() {
+    AppUpdateService().stop();
     _heartbeatTimer?.cancel();
     _heartbeatTimer = null;
   }
