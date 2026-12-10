@@ -1,5 +1,11 @@
 // Models for Smart HRMS & Attendance Module
 
+double? _hours(dynamic v) {
+  if (v is num) return v.toDouble();
+  if (v == null) return null;
+  return double.tryParse(v.toString().replaceAll(RegExp(r'[^0-9.\-]'), ''));
+}
+
 class HrmsDayAttendance {
   final int day;
   final String date;
@@ -46,7 +52,8 @@ class HrmsDayAttendance {
       label: json['label']?.toString() ?? (json['status']?.toString() ?? '-'),
       firstIn: parseDate(json['firstIn']),
       lastOut: parseDate(json['lastOut']),
-      totalHours: (json['totalHours'] as num?)?.toDouble() ?? (json['hours'] as num?)?.toDouble() ?? 0.0,
+      // Older servers sent hours as text ("1.0h"): read the number out of it instead of crashing.
+      totalHours: _hours(json['totalHours']) ?? _hours(json['hours']) ?? 0.0,
       isLate: json['isLate'] == true,
       punches: pList,
     );
