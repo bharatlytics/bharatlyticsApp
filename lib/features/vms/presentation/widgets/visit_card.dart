@@ -216,58 +216,33 @@ class VisitCard extends StatelessWidget {
     }
   }
 
-  Future<void> _handleCheckIn(BuildContext context, {bool guardOverride = false}) async {
+  Future<void> _handleCheckIn(BuildContext context) async {
     final prov = Provider.of<VmsProvider>(context, listen: false);
-    final res = await prov.checkInVisit(visit.id, guardOverride: guardOverride);
-    if (!context.mounted) return;
-
-    if (res['success'] == true) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(res['message'] ?? 'Visitor checked in'),
-          backgroundColor: const Color(0xFF10B981),
-        ),
-      );
-      return;
-    }
-
-    // Offer a guard override when the gate blocks entry on pending NDA/SOP compliance.
-    if (res['code'] == 'COMPLIANCE_PENDING' && !guardOverride) {
-      final missing = (res['missingRequirements'] is List)
-          ? (res['missingRequirements'] as List).join(', ')
-          : 'NDA / SOP';
-      showDialog(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          title: const Text('Compliance Pending', style: TextStyle(fontSize: 17)),
-          content: Text(
-            'Gate clearance is blocked because $missing is not yet completed. '
-            'Do you want to override and check the visitor in as a security guard?',
-            style: const TextStyle(fontSize: 13),
-          ),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
-            ElevatedButton(
-              onPressed: () {
-                Navigator.pop(ctx);
-                _handleCheckIn(context, guardOverride: true);
-              },
-              style: ElevatedButton.styleFrom(
-                backgroundColor: const Color(0xFFF59E0B),
-                foregroundColor: Colors.white,
-              ),
-              child: const Text('Guard Override'),
-            ),
-          ],
-        ),
-      );
-      return;
-    }
+    final rbac = Provider.of<AuthProvider>(context, listen: false).rbac;
+    // Shared gate path: NDA signed on the device first, otherwise a reasoned
+    // (audited) override; watchlist override only for security roles.
+    final res = await checkInWithGuardOverride(
+      context,
+      visitorName: visit.visitorName,
+      allowSecurityOverride: rbac.canManageWatchlist,
+      vms: prov,
+      visitId: visit.id,
+      checkIn: (compliance, security, reason) => prov.checkInVisit(
+        visit.id,
+        passCode: visit.passCode,
+        guardOverride: compliance,
+        guardSecurityOverride: security,
+        guardOverrideReason: reason,
+      ),
+    );
+    if (!context.mounted || res['overrideCancelled'] == true) return;
 
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: Text(res['error']?.toString() ?? 'Check-in failed'),
-        backgroundColor: const Color(0xFFEF4444),
+        content: Text(res['success'] == true
+            ? (res['message']?.toString() ?? 'Visitor checked in')
+            : (res['error']?.toString() ?? 'Check-in failed')),
+        backgroundColor: res['success'] == true ? const Color(0xFF10B981) : const Color(0xFFEF4444),
       ),
     );
   }

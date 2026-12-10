@@ -1343,7 +1343,38 @@ class _VmsKioskScreenState extends State<VmsKioskScreen> with WidgetsBindingObse
   /// CTA shown on terminal-visit states (completed / declined / expired) so a
   /// returning visitor can raise a FRESH visit request — pre-filled from their
   /// recognised profile — instead of hitting a dead end at the gate.
+  /// A recognised face can belong to an older profile while today's invite was
+  /// booked under another name or phone (no face on file yet). Let the guard
+  /// search for that invite before creating a duplicate walk-in.
+  Widget _buildFindBookedVisitButton() {
+    return SizedBox(
+      height: 40,
+      child: OutlinedButton.icon(
+        style: OutlinedButton.styleFrom(
+          side: const BorderSide(color: Color(0xFF0284C7)),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+        ),
+        onPressed: _isProcessing ? null : () => _openCheckInModal(startManual: true),
+        icon: const Icon(Icons.search_rounded, size: 18, color: Color(0xFF0284C7)),
+        label: const Text('FIND A BOOKED VISIT (PASS, NAME OR PHONE)',
+            style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF0284C7))),
+      ),
+    );
+  }
+
   Widget _buildNewVisitCta({String label = 'CREATE A NEW VISIT REQUEST'}) {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _buildFindBookedVisitButton(),
+        const SizedBox(height: 8),
+        _buildNewVisitButton(label),
+      ],
+    );
+  }
+
+  Widget _buildNewVisitButton(String label) {
     final person = _matchedPerson;
     return SizedBox(
       height: 44,
@@ -1525,8 +1556,7 @@ class _VmsKioskScreenState extends State<VmsKioskScreen> with WidgetsBindingObse
   // ─────────────────────────────────────────────────────────────
   // Action 1: QR & Digital Pass Check-In Flow (Disabled for Kiosk)
   // ─────────────────────────────────────────────────────────────
-  // ignore: unused_element
-  Future<void> _openCheckInModal() async {
+  Future<void> _openCheckInModal({bool startManual = false}) async {
     await _stopDetectionStream();
     if (!mounted) return;
     _unknownDismissTimer?.cancel();
@@ -1539,7 +1569,7 @@ class _VmsKioskScreenState extends State<VmsKioskScreen> with WidgetsBindingObse
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
       ),
-      builder: (_) => const _KioskCheckInSheet(),
+      builder: (_) => _KioskCheckInSheet(startManual: startManual),
     );
 
     if (mounted) {
@@ -1636,6 +1666,8 @@ class _VmsKioskScreenState extends State<VmsKioskScreen> with WidgetsBindingObse
       context,
       visitorName: visit.visitorName,
       allowSecurityOverride: rbac.canManageWatchlist,
+      vms: vms,
+      visitId: visit.id,
       checkIn: (compliance, security, reason) => vms.checkInVisit(
         visit.id,
         guardOverride: compliance,
@@ -3051,7 +3083,7 @@ class _VmsKioskScreenState extends State<VmsKioskScreen> with WidgetsBindingObse
                       ),
                       SizedBox(height: 4),
                       Text(
-                        'Your profile is registered in our directory. Tap below to create an instant walk-in pass with pre-filled details.',
+                        'This profile has no visit today. If the visitor was invited, find the invite first — it may be under another name or phone. Otherwise create a walk-in pass.',
                         style: TextStyle(fontSize: 11.5, color: Color(0xFF78350F), height: 1.4),
                       ),
                     ],
@@ -3059,6 +3091,8 @@ class _VmsKioskScreenState extends State<VmsKioskScreen> with WidgetsBindingObse
                 ),
                 const SizedBox(height: 14),
 
+                _buildFindBookedVisitButton(),
+                const SizedBox(height: 8),
                 SizedBox(
                   height: 44,
                   child: ElevatedButton.icon(
@@ -3118,7 +3152,9 @@ class _VmsKioskScreenState extends State<VmsKioskScreen> with WidgetsBindingObse
 // KIOSK SHEET 2: QR CODE / PASS CHECK-IN (WHITE THEME)
 // ─────────────────────────────────────────────────────────────
 class _KioskCheckInSheet extends StatefulWidget {
-  const _KioskCheckInSheet();
+  /// Open on the typed search (pass code, name or phone) instead of the camera.
+  final bool startManual;
+  const _KioskCheckInSheet({this.startManual = false});
 
   @override
   State<_KioskCheckInSheet> createState() => _KioskCheckInSheetState();
@@ -3131,11 +3167,10 @@ class _KioskCheckInSheetState extends State<_KioskCheckInSheet> {
     facing: CameraFacing.back,
   );
 
-  bool _isScanning = true;
+  late bool _isScanning = !widget.startManual;
   bool _isLoading = false;
   Map<String, dynamic>? _resolvedResult;
   String? _errorMessage;
-  bool _ndaAgreed = true;
 
   @override
   void dispose() {
@@ -3197,6 +3232,8 @@ class _KioskCheckInSheetState extends State<_KioskCheckInSheet> {
       context,
       visitorName: visit?['visitorName']?.toString(),
       allowSecurityOverride: rbac.canManageWatchlist,
+      vms: vms,
+      visitId: visitId,
       checkIn: (compliance, security, reason) => vms.checkInVisit(
         visitId,
         passCode: passCode,
@@ -3334,7 +3371,7 @@ class _KioskCheckInSheetState extends State<_KioskCheckInSheet> {
             setState(() => _isScanning = false);
           },
           icon: const Icon(Icons.keyboard_outlined, size: 16),
-          label: const Text('Enter Pass Code or Mobile Manually'),
+          label: const Text('Type pass code, name or mobile'),
         ),
       ],
     );
@@ -3346,9 +3383,9 @@ class _KioskCheckInSheetState extends State<_KioskCheckInSheet> {
       children: [
         const Icon(Icons.dialpad_rounded, size: 36, color: Color(0xFF16A34A)),
         const SizedBox(height: 10),
-        const Text('Enter Pass Code or Mobile', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: Color(0xFF0F172A))),
+        const Text('Find a booked visit', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: Color(0xFF0F172A))),
         const SizedBox(height: 4),
-        const Text('E.g. GATE-A83B or 10-digit visitor mobile', style: TextStyle(fontSize: 12, color: Color(0xFF64748B))),
+        const Text('Pass code, visitor name or mobile number', style: TextStyle(fontSize: 12, color: Color(0xFF64748B))),
         const SizedBox(height: 16),
         TextField(
           controller: _codeController,
@@ -3356,7 +3393,7 @@ class _KioskCheckInSheetState extends State<_KioskCheckInSheet> {
           style: const TextStyle(color: Color(0xFF0F172A), fontSize: 16, fontWeight: FontWeight.w700),
           textAlign: TextAlign.center,
           decoration: InputDecoration(
-            hintText: 'GATE-XXXX or 9876543210',
+            hintText: 'Pass code, name or mobile',
             filled: true,
             fillColor: const Color(0xFFF8FAFC),
             border: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: const BorderSide(color: Color(0xFFE2E8F0))),
@@ -3396,6 +3433,36 @@ class _KioskCheckInSheetState extends State<_KioskCheckInSheet> {
     );
   }
 
+  Widget _buildNoVisitTodayView(String visitorName) {
+    return Column(
+      mainAxisAlignment: MainAxisAlignment.center,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const Icon(Icons.event_busy_rounded, size: 36, color: Color(0xFFD97706)),
+        const SizedBox(height: 10),
+        const Text('No visit booked for today', textAlign: TextAlign.center,
+            style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: Color(0xFF0F172A))),
+        const SizedBox(height: 6),
+        Text(
+          '$visitorName is registered, but has no visit to check in today. '
+          'Try their pass code or phone in case the invite is under another name. '
+          'Otherwise close this and create a walk-in visit.',
+          textAlign: TextAlign.center,
+          style: const TextStyle(fontSize: 12.5, color: Color(0xFF64748B), height: 1.4),
+        ),
+        const SizedBox(height: 16),
+        OutlinedButton(
+          onPressed: () => setState(() {
+            _resolvedResult = null;
+            _isScanning = false;
+            _codeController.clear();
+          }),
+          child: const Text('Search again'),
+        ),
+      ],
+    );
+  }
+
   Widget _buildResolvedPassView() {
     final visitor = _resolvedResult!['visitor'] ?? {};
     final visit = _resolvedResult!['visit'] ?? {};
@@ -3405,6 +3472,12 @@ class _KioskCheckInSheetState extends State<_KioskCheckInSheet> {
     final org = visitor['organization'] ?? visit['organization'] ?? 'Guest';
     final hostName = visit['hostEmployeeName'] ?? visit['hostName'] ?? 'Staff Host';
     final purpose = visit['purpose'] ?? 'Official Visit';
+
+    // A visitor profile matched but there is no visit for today (previously this
+    // showed a made-up pass and a check-in button that failed with "missing ID").
+    if (visit is! Map || (visit['_id'] ?? visit['id']) == null) {
+      return _buildNoVisitTodayView(visitorName.toString());
+    }
 
     return SingleChildScrollView(
       child: Column(
@@ -3457,15 +3530,6 @@ class _KioskCheckInSheetState extends State<_KioskCheckInSheet> {
             ),
           ),
           const SizedBox(height: 12),
-          CheckboxListTile(
-            value: _ndaAgreed,
-            onChanged: (v) => setState(() => _ndaAgreed = v ?? false),
-            tileColor: const Color(0xFFF8FAFC),
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10), side: const BorderSide(color: Color(0xFFE2E8F0))),
-            activeColor: const Color(0xFF16A34A),
-            title: const Text('I agree to Plant Safety Regulations and Non-Disclosure terms', style: TextStyle(fontSize: 11.5, color: Color(0xFF0F172A), fontWeight: FontWeight.w600)),
-            controlAffinity: ListTileControlAffinity.leading,
-          ),
           const SizedBox(height: 16),
           SizedBox(
             height: 46,
@@ -6426,6 +6490,13 @@ class _KioskCheckOutSheetState extends State<_KioskCheckOutSheet> with WidgetsBi
       final visitor = _resolvedPassResult!['visitor'];
       final visitorName = visitor?['visitorName'] ?? visitor?['name'] ?? 'Visitor';
       final visitId = (visit?['_id'] ?? visit?['id'])?.toString() ?? '';
+      final status = (visit?['status'] ?? '').toString().toLowerCase();
+      // Only a visitor who is on site can be checked out. Previously a profile with
+      // no visit showed "Status: Active" and sent an empty visit id to the server.
+      final canCheckOut = visitId.isNotEmpty && status == 'checked_in';
+      final statusText = visit == null
+          ? 'No visit on record for today'
+          : (status == 'checked_in' ? 'On site' : 'Not on site (${visit['status'] ?? 'unknown'})');
 
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -6442,7 +6513,10 @@ class _KioskCheckOutSheetState extends State<_KioskCheckOutSheet> with WidgetsBi
               children: [
                 Text(visitorName, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: Color(0xFF0F172A))),
                 const SizedBox(height: 4),
-                Text('Host: ${visit?['hostEmployeeName'] ?? 'Host'} · Status: ${visit?['status'] ?? 'Active'}', style: const TextStyle(fontSize: 12.5, color: Color(0xFF475569))),
+                Text(
+                  visit == null ? statusText : 'Host: ${visit['hostEmployeeName'] ?? 'Host'} · $statusText',
+                  style: const TextStyle(fontSize: 12.5, color: Color(0xFF475569)),
+                ),
               ],
             ),
           ),
@@ -6455,7 +6529,7 @@ class _KioskCheckOutSheetState extends State<_KioskCheckOutSheet> with WidgetsBi
                 foregroundColor: Colors.white,
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
               ),
-              onPressed: _isProcessing ? null : () => _confirmCheckOutVisit(visitId, visitorName),
+              onPressed: (_isProcessing || !canCheckOut) ? null : () => _confirmCheckOutVisit(visitId, visitorName),
               child: _isProcessing
                   ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
                   : const Text('CONFIRM DEPARTURE & CHECK OUT', style: TextStyle(fontWeight: FontWeight.w800)),
@@ -6481,14 +6555,14 @@ class _KioskCheckOutSheetState extends State<_KioskCheckOutSheet> with WidgetsBi
             child: Text(_passErrorMessage!, style: const TextStyle(color: Color(0xFF9F1239), fontSize: 12, fontWeight: FontWeight.w600)),
           ),
 
-        const Text('Enter Gate Pass Code or Registered Mobile:', style: TextStyle(fontSize: 12.5, color: Color(0xFF64748B), fontWeight: FontWeight.w600)),
+        const Text('Pass code, visitor name or mobile:', style: TextStyle(fontSize: 12.5, color: Color(0xFF64748B), fontWeight: FontWeight.w600)),
         const SizedBox(height: 6),
         TextField(
           controller: _codeController,
           autofocus: true,
           style: const TextStyle(color: Color(0xFF0F172A), fontSize: 15),
           decoration: InputDecoration(
-            hintText: 'e.g. GATE-A83B or 9876543210',
+            hintText: 'Pass code, name or mobile',
             filled: true,
             fillColor: const Color(0xFFF8FAFC),
             border: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: const BorderSide(color: Color(0xFFE2E8F0))),

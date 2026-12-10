@@ -80,6 +80,12 @@ class UserModel {
   final bool isDevice;
   final List<String> permissions;
   final Map<String, dynamic> effectivePlatformPermissions;
+
+  /// Permission grants the server enforces for this session, e.g.
+  /// `vms.gate:manage`, `vms.*:view`, `*` (see the platform RBAC standard).
+  /// Null when the server did not send them (older server or an old cached
+  /// profile); RbacPolicy then falls back to its role-name rules.
+  final List<String>? grants;
   final List<Map<String, dynamic>> activeSessions;
 
   /// IAM data-scope resolved by the backend: 'self' | 'department' | 'plant' | 'company'.
@@ -123,6 +129,7 @@ class UserModel {
     this.isDevice = false,
     this.permissions = const [],
     this.effectivePlatformPermissions = const {},
+    this.grants,
     this.activeSessions = const [],
     this.dataScope = 'self',
     this.allowedDepartments = const ['*'],
@@ -320,6 +327,7 @@ class UserModel {
           : const ['*'],
       permissions: json['permissions'] is List ? List<String>.from(json['permissions']) : [],
       effectivePlatformPermissions: platformPerms,
+      grants: json['grants'] is List ? List<String>.from((json['grants'] as List).map((e) => e.toString())) : null,
       activeSessions: sessions,
     );
   }
@@ -637,6 +645,7 @@ class UserModel {
     'isDevice': isDevice,
     'permissions': permissions,
     'effectivePlatformPermissions': effectivePlatformPermissions,
+    if (grants != null) 'grants': grants,
     'activeSessions': activeSessions,
     'dataScope': dataScope,
     'allowedDepartments': allowedDepartments,

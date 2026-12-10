@@ -247,7 +247,24 @@ class _GateScanScreenState extends State<GateScanScreen> {
                     label: 'Check In Visitor',
                     icon: Icons.login,
                     color: const Color(0xFF10B981),
-                    onTap: () => _runAction(ctx, () => vmsProv.checkInVisit(visit.id)),
+                    onTap: () => _runAction(
+                      ctx,
+                      // Same NDA-signing / reasoned-override path as the kiosk.
+                      () => checkInWithGuardOverride(
+                        context,
+                        visitorName: visit.visitorName,
+                        allowSecurityOverride: rbac.canManageWatchlist,
+                        vms: vmsProv,
+                        visitId: visit.id,
+                        checkIn: (compliance, security, reason) => vmsProv.checkInVisit(
+                          visit.id,
+                          passCode: visit.passCode,
+                          guardOverride: compliance,
+                          guardSecurityOverride: security,
+                          guardOverrideReason: reason,
+                        ),
+                      ),
+                    ),
                   ),
                 if (visit.status == 'pending_approval' && rbac.canApprove(visit)) ...[
                   const SizedBox(height: 10),

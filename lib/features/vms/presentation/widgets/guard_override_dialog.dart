@@ -1,5 +1,8 @@
 import 'package:flutter/material.dart';
 
+import '../../../../providers/vms_provider.dart';
+import 'gate_nda_sheet.dart';
+
 /// Standard reasons a guard can pick when overriding the departure cooldown.
 /// The chosen reason is sent as `guardOverrideReason` and stored by the server
 /// under `exitFormalities.guardOverrideReason` on the visit (audit trail).
@@ -47,7 +50,13 @@ const List<String> kSecurityOverrideReasons = [
 
 /// Runs a check-in and, when the server blocks it on missing NDA/SOP
 /// (COMPLIANCE_PENDING) or a watchlist hit (SECURITY_WATCHLIST_RESTRICTION),
-/// offers the matching guard override and retries with the confirmed reason.
+/// resolves the block and retries.
+///
+/// For a missing NDA, when [vms] and [visitId] are given the visitor first gets
+/// the NDA to read and sign on this device; the signature is recorded on the
+/// visit (and the visitor's profile) and check-in is retried normally. The guard
+/// can instead choose "Signed on paper / override", which leads to the reasoned
+/// override below.
 ///
 /// [checkIn] receives `(compliance, security, reason)`. A watchlist override is
 /// offered only when [allowSecurityOverride] is true; otherwise the block is
@@ -58,15 +67,35 @@ Future<Map<String, dynamic>> checkInWithGuardOverride(
   required Future<Map<String, dynamic>> Function(bool compliance, bool security, String? reason) checkIn,
   required bool allowSecurityOverride,
   String? visitorName,
+  VmsProvider? vms,
+  String? visitId,
 }) async {
   var compliance = false;
   var security = false;
+  var ndaOffered = false;
   String? reason;
-  // At most one retry per block type (compliance, then security).
-  for (var attempt = 0; attempt < 3; attempt++) {
+  // At most one retry per step (NDA signature, compliance override, security override).
+  for (var attempt = 0; attempt < 4; attempt++) {
     final res = await checkIn(compliance, security, reason);
     if (res['success'] == true || !context.mounted) return res;
     final code = res['code'];
+
+    if (code == 'COMPLIANCE_PENDING' && !compliance && !ndaOffered && vms != null && visitId != null && visitId.isNotEmpty) {
+      ndaOffered = true;
+      final nda = await vms.fetchNdaConfig();
+      final rawSettings = vms.settingsData?['settings'];
+      final sop = rawSettings is Map && rawSettings['sop'] is Map ? Map<String, dynamic>.from(rawSettings['sop'] as Map) : null;
+      if (!context.mounted) return res;
+      final signed = await showGateNdaSheet(context, visitorName: visitorName, nda: nda, sop: sop);
+      if (signed == null) return {...res, 'overrideCancelled': true};
+      if (signed != kGateNdaUseOverride) {
+        final saved = await vms.signVisitNda(visitId, signatureData: signed, sopAccepted: true);
+        if (saved['success'] != true) return saved;
+        continue; // retry; the NDA is now on the visit
+      }
+      // Guard chose the paper / override route: fall through to the reason dialog.
+    }
+    if (!context.mounted) return res;
 
     if (code == 'COMPLIANCE_PENDING' && !compliance) {
       final missing = (res['missingRequirements'] is List)

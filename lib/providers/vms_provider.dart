@@ -1680,6 +1680,39 @@ class VmsProvider extends ChangeNotifier {
     }
   }
 
+  /// Record the visitor's NDA (and safety rules) on a visit, signed on the gate
+  /// device. The server also copies it to the visitor's profile, so the next
+  /// visit is not blocked again.
+  ///
+  /// Backend: PATCH /api/modules/vms/visits/:id/sign-nda (gate staff or the host).
+  /// [signatureData] is a `data:image/png;base64,...` image of the signature.
+  Future<Map<String, dynamic>> signVisitNda(
+    String visitId, {
+    required String signatureData,
+    bool sopAccepted = true,
+  }) async {
+    try {
+      final res = await _apiClient.patch(
+        '${AppConfig.vmsVisitsEndpoint}/$visitId/sign-nda',
+        data: {'signatureData': signatureData, 'sopAccepted': sopAccepted},
+      );
+      if (res.statusCode == 200) return {'success': true};
+      final d = res.data;
+      return {'success': false, 'error': (d is Map ? (d['error'] ?? d['message']) : null)?.toString() ?? 'Could not record the NDA.'};
+    } on DioException catch (e) {
+      final d = e.response?.data;
+      return {
+        'success': false,
+        'networkError': e.response == null,
+        'error': e.response == null
+            ? 'No connection to the server. The NDA was NOT recorded — retry when online.'
+            : (d is Map ? (d['error'] ?? d['message']) : null)?.toString() ?? 'Could not record the NDA.',
+      };
+    } catch (e) {
+      return {'success': false, 'error': e.toString()};
+    }
+  }
+
   /// Check a visitor out at the gate.
   ///
   /// Backend: PATCH /api/modules/vms/visits/:id/checkout

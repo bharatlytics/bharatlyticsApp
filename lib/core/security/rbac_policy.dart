@@ -1,22 +1,30 @@
 import '../../models/user_model.dart';
 import '../../models/vms_visit_model.dart';
+import 'permissions.dart';
 
-/// Client-side mirror of the backend's VMS RBAC model.
+/// What the signed-in person may do in the app — a client-side mirror of the
+/// server's RBAC (platform standard: RBAC_PERMISSIONS_STANDARD.md).
 ///
-/// The server is always authoritative — this layer exists purely to shape the
-/// UI so a user is never shown an action they cannot perform. It mirrors the
-/// role sets in `server/modules/vms/utils/rbacScope.js` and the module gate in
-/// `requireVMSModuleAccess`.
+/// The server is always authoritative; this only shapes the UI so nobody is shown
+/// an action the server would refuse, or denied one it would allow.
 ///
-/// IMPORTANT: VMS actions on the backend are gated by ROLES + host-scope, not by
-/// fine-grained permission strings. `effectivePlatformPermissions` covers only
-/// the 7 non-VMS platform features and is intentionally not consulted here.
+/// * WHAT someone may do comes from the permission `grants` the server sends at
+///   sign-in (`/api/auth/me`, login, device login), matched with the same rules as
+///   the server ([can]). Custom roles made in the admin portal therefore work here
+///   without any app change.
+/// * WHICH records they see (tenant, facility, host / reporting line) is applied by
+///   the server to every list the app receives; [isHostOf] mirrors the host match
+///   for per-record buttons.
+/// * App entry (VMS, HRMS, ...) is the module list, as on the server.
+///
+/// When a profile has no `grants` (older server, or a profile cached before an
+/// update) the role-name rules below are used as a fallback until it refreshes.
 class RbacPolicy {
   final UserModel? user;
 
   const RbacPolicy(this.user);
 
-  // ── Role sets (lowercased), mirrored from the backend ──────────────────────
+  // ── Role sets (lowercased): FALLBACK ONLY, for profiles without grants ──────
 
   /// Full platform administrators.
   static const Set<String> adminRoles = {
@@ -33,6 +41,7 @@ class RbacPolicy {
     'admin',
     'vms_admin',
     'security_guard',
+    'security',
     'receptionist',
   };
 
@@ -133,6 +142,7 @@ class RbacPolicy {
   /// `effectivePlatformPermissions.employees.create|edit` grant from the server.
   bool get canManageEmployees {
     if (user == null || isDevice) return false;
+    if (hasGrants) return canAny(const ['core.employees:create', 'core.employees:edit']);
     if (_hasAnyRole(employeeManagerRoles)) return true;
     final emp = user!.effectivePlatformPermissions['employees'];
     return emp != null && (emp['create'] == true || emp['edit'] == true);
@@ -140,11 +150,37 @@ class RbacPolicy {
 
   bool get canDeleteEmployees {
     if (user == null || isDevice) return false;
+    if (hasGrants) return can('core.employees:delete');
     if (_hasAnyRole(employeeManagerRoles)) return true;
     return user!.effectivePlatformPermissions['employees']?['delete'] == true;
   }
 
   bool _hasAnyRole(Set<String> allowed) => _roles.intersection(allowed).isNotEmpty;
+
+  // ── Permissions (grants) ────────────────────────────────────────────────────
+
+  /// Whether the server sent permission grants with this profile.
+  bool get hasGrants => user?.grants != null;
+
+  /// Tenant administrators hold every permission (the server gives them `*`).
+  bool get isTenantAdmin =>
+      user != null && !isDevice && _hasAnyRole(const {'super_admin', 'superadmin', 'company_super_admin', 'admin'});
+
+  /// True when the person holds [key] (`vms.gate:manage`, ...). Same matching as
+  /// the server. A provisional (still-restoring) profile holds nothing.
+  bool can(String key) {
+    final u = user;
+    if (u == null || u.isProvisional) return false;
+    if (isTenantAdmin) return true;
+    final g = u.grants;
+    return g != null && grantsCover(g, key);
+  }
+
+  /// True when the person holds any of [keys].
+  bool canAny(Iterable<String> keys) => keys.any(can);
+
+  /// Gate operator: check in / out, belongings, exit clearance (`vms.gate:manage`).
+  bool get _isGateOperator => hasGrants ? can('vms.gate:manage') : (isDevice || _hasAnyRole(vmsSecurityRoles));
 
   /// The effective IAM data-scope resolved by the backend.
   /// Structure-agnostic: 'self' | 'org' | 'company'. Admins/devices are 'company'.
@@ -177,6 +213,9 @@ class RbacPolicy {
   bool get canViewAllVisits {
     if (user == null) return false;
     if (_isAdmin || isDevice) return true;
+    // Server (rbacScope.js): admins, devices, `vms.visits:manage` (company-wide) or
+    // `vms.gate:manage` (gate staff, facility-scoped by the server).
+    if (hasGrants) return canAny(const ['vms.visits:manage', 'vms.gate:manage']);
     if (_hasAnyRole(vmsFullAccessRoles)) return true;
     return dataScope == 'company';
   }
@@ -257,36 +296,49 @@ class RbacPolicy {
   ///
   /// This is the fix for the gate asymmetry where a non-host operator saw a visit
   /// (tenant-scoped display) but the Check-In button was hidden/failed (host-scoped).
-  bool canPerformGateAction(VmsVisitModel visit) => hasVmsModule;
+  bool canPerformGateAction(VmsVisitModel visit) => hasVmsModule && _isGateOperator;
 
   // ── VMS action capabilities ─────────────────────────────────────────────────
   // Record-ownership actions (approve/reject) stay host-scoped to mirror the
   // backend. Physical gate actions (check-in/out, extend) are tenant-scoped.
 
-  bool canApprove(VmsVisitModel visit) => isVisitInScope(visit);
-  bool canReject(VmsVisitModel visit) => isVisitInScope(visit);
+  /// Approve / reject: `vms.visits:approve` on a visit in the person's scope.
+  bool canApprove(VmsVisitModel visit) =>
+      isVisitInScope(visit) && (!hasGrants || can('vms.visits:approve'));
+  bool canReject(VmsVisitModel visit) => canApprove(visit);
+
+  /// Check in / out at the gate: `vms.gate:manage` (server: PATCH /:id/checkin|checkout).
   bool canCheckIn(VmsVisitModel visit) => canPerformGateAction(visit);
   bool canCheckOut(VmsVisitModel visit) => canPerformGateAction(visit);
-  bool canExtend(VmsVisitModel visit) => canPerformGateAction(visit);
-  bool canApproveExit(VmsVisitModel visit) => canPerformGateAction(visit);
 
-  /// Any VMS-entitled user can pre-register / create a visitor (requireVMSModule only).
-  bool get canCreateVisitor => hasVmsModule;
+  /// Extend a stay / clear an exit: `vms.visits:edit`, and gate staff or the host
+  /// of the visit (server: requireGateOrHost).
+  bool canExtend(VmsVisitModel visit) {
+    if (!hasVmsModule) return false;
+    if (!hasGrants) return canPerformGateAction(visit) || isHostOf(visit);
+    return can('vms.visits:edit') && (_isGateOperator || isHostOf(visit));
+  }
 
-  /// Watchlist / blacklist management requires the VMS security role set.
-  bool get canManageWatchlist => _hasAnyRole(vmsSecurityRoles);
+  bool canApproveExit(VmsVisitModel visit) => canExtend(visit);
 
-  /// Whether the user can scan visitor gate passes at the gate / reception.
-  /// Restricted to security guards, receptionists, and VMS/platform admins.
-  bool get canScanGatePass => hasVmsModule && _hasAnyRole(vmsSecurityRoles);
+  /// Pre-register / create a visitor: `vms.visitors:create`.
+  bool get canCreateVisitor => hasVmsModule && (!hasGrants || can('vms.visitors:create'));
 
-  /// Whether the user can manually launch Hardware Kiosk Station Mode from the app.
-  /// Physical kiosks log in via dedicated hardware device credentials (isDevice: true).
-  /// This manual enclave switch is restricted to admins and VMS admins for station setup.
-  bool get canLaunchKioskMode => hasVmsModule && (_isAdmin || _roles.contains('vms_admin'));
+  /// Watchlist / blacklist management: `vms.watchlist:manage`.
+  bool get canManageWatchlist => hasGrants ? can('vms.watchlist:manage') : _hasAnyRole(vmsSecurityRoles);
 
-  /// Editing VMS settings requires the config-admin role set.
-  bool get canEditVmsSettings => _hasAnyRole(vmsConfigAdminRoles);
+  /// Scan visitor gate passes at the gate / reception: `vms.gate:manage`.
+  bool get canScanGatePass => hasVmsModule && _isGateOperator;
+
+  /// Launch kiosk station mode by hand (station set-up is VMS configuration,
+  /// `vms.settings:manage`). Hardware kiosks sign in with device credentials instead.
+  bool get canLaunchKioskMode {
+    if (!hasVmsModule || isDevice) return false;
+    return hasGrants ? can('vms.settings:manage') : (_isAdmin || _roles.contains('vms_admin'));
+  }
+
+  /// Edit VMS settings: `vms.settings:manage`.
+  bool get canEditVmsSettings => hasGrants ? can('vms.settings:manage') : _hasAnyRole(vmsConfigAdminRoles);
 
   /// A concise label for the current VMS access level, for UI badges.
   String get vmsAccessLabel {
@@ -298,11 +350,11 @@ class RbacPolicy {
   }
 
   // ── People Tracking & CCTV ──────────────────────────────────────────────────
-  // NOTE: the backend people-tracking router currently checks only auth +
-  // tenant (no module/role gate). These getters shape the UI so camera
-  // configuration stays with admins / security leads.
+  // Server: every people-tracking route declares a permission
+  // (server/modules/people-tracking/permissions.js); camera set-up is
+  // `people-tracking.cameras:manage`.
 
-  /// Roles allowed to add, edit or remove CCTV cameras from the app.
+  /// Fallback only (profiles without grants): roles allowed to manage cameras.
   static const Set<String> ptConfigRoles = {
     'super_admin',
     'superadmin',
@@ -310,15 +362,17 @@ class RbacPolicy {
     'admin',
     'security_admin',
     'security_lead',
+    'cctv_admin',
   };
 
+  /// Module entry, exact id as on the server (no loose matching on 'cctv', 'vision', ...).
   bool get hasPeopleTrackingModule {
     if (user == null) return false;
     if (_isAdmin) return true;
-    const keys = {'*', 'people-tracking', 'tracking', 'cctv', 'surveillance', 'vision'};
-    return _modules.any(keys.contains);
+    return hasModule('people-tracking');
   }
 
-  /// Camera CRUD (add / edit / delete).
-  bool get canManageCameras => hasPeopleTrackingModule && _hasAnyRole(ptConfigRoles);
+  /// Camera CRUD (add / edit / delete): `people-tracking.cameras:manage`.
+  bool get canManageCameras =>
+      hasPeopleTrackingModule && (hasGrants ? can('people-tracking.cameras:manage') : _hasAnyRole(ptConfigRoles));
 }
