@@ -13,6 +13,7 @@ import '../../../../core/services/notification_service.dart';
 import '../../../../core/theme/app_ui.dart';
 import '../../../../models/user_model.dart';
 import '../../../../providers/auth_provider.dart';
+import '../../../../widgets/app_version_tile.dart';
 import '../../../auth/presentation/screens/login_screen.dart';
 import '../../../employees/presentation/screens/employee_list_screen.dart';
 import '../../../hrms/presentation/screens/hrms_dashboard_screen.dart';
@@ -1748,42 +1749,49 @@ class _AppPortalScreenState extends State<AppPortalScreen> {
                 color: Color(0xFFF8FAFC),
                 border: Border(top: BorderSide(color: Color(0xFFE2E8F0))),
               ),
-              child: Row(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
                 children: [
-                  Container(
-                    width: 8,
-                    height: 8,
-                    decoration: const BoxDecoration(
-                      color: Color(0xFF10B981),
-                      shape: BoxShape.circle,
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  const Expanded(
-                    child: Text(
-                      'Online · Active Session',
-                      style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700, color: Color(0xFF475569)),
-                    ),
-                  ),
-                  InkWell(
-                    onTap: () {
-                      Navigator.of(context).pop();
-                      _handleSignOut();
-                    },
-                    borderRadius: BorderRadius.circular(6),
-                    child: const Padding(
-                      padding: EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                      child: Row(
-                        children: [
-                          Icon(Icons.logout_rounded, size: 14, color: Color(0xFFE11D48)),
-                          SizedBox(width: 4),
-                          Text(
-                            'Sign Out',
-                            style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: Color(0xFFE11D48)),
-                          ),
-                        ],
+                  const AppVersionTile(compact: true),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      Container(
+                        width: 8,
+                        height: 8,
+                        decoration: const BoxDecoration(
+                          color: Color(0xFF10B981),
+                          shape: BoxShape.circle,
+                        ),
                       ),
-                    ),
+                      const SizedBox(width: 8),
+                      const Expanded(
+                        child: Text(
+                          'Online · Active Session',
+                          style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700, color: Color(0xFF475569)),
+                        ),
+                      ),
+                      InkWell(
+                        onTap: () {
+                          Navigator.of(context).pop();
+                          _handleSignOut();
+                        },
+                        borderRadius: BorderRadius.circular(6),
+                        child: const Padding(
+                          padding: EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                          child: Row(
+                            children: [
+                              Icon(Icons.logout_rounded, size: 14, color: Color(0xFFE11D48)),
+                              SizedBox(width: 4),
+                              Text(
+                                'Sign Out',
+                                style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: Color(0xFFE11D48)),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                 ],
               ),

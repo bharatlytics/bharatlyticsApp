@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../../../../providers/auth_provider.dart';
+import '../../../../widgets/app_version_tile.dart';
 
 class SuperAdminPortalScreen extends StatefulWidget {
   const SuperAdminPortalScreen({super.key});
@@ -187,7 +188,11 @@ class _SuperAdminPortalScreenState extends State<SuperAdminPortalScreen> {
               ),
             ),
 
-            const SizedBox(height: 20),
+            const SizedBox(height: 12),
+
+            const AppVersionTile(),
+
+            const SizedBox(height: 16),
 
             // Architectural Explanation Notice
             Container(
@@ -222,7 +227,11 @@ class _SuperAdminPortalScreenState extends State<SuperAdminPortalScreen> {
               ),
             ),
 
-            const SizedBox(height: 20),
+            const SizedBox(height: 12),
+
+            const AppVersionTile(),
+
+            const SizedBox(height: 16),
 
             const Text(
               'Platform Control Plane Pillars',

@@ -2,7 +2,7 @@ class AppConstants {
   static const String appName = 'Bharatlytics';
   static const String appTagline = 'Enterprise Smart Factory & Workforce OS';
   static const String appSubBadge = 'AI-POWERED INDUSTRIAL PLATFORM';
-  static const String appVersion = '1.1.1';
+  static const String appVersion = '1.1.2';
 
   // API Endpoints
   static const String defaultBaseUrl = 'https://app.bharatlytics.com/blgroup';

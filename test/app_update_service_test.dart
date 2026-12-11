@@ -127,4 +127,18 @@ void main() {
     await AppUpdateService().checkNow();
     expect(AppUpdateService.status.value, contains('Install unknown apps'));
   });
+
+  test('info reports isLatest when on current server build and updateAvailable when behind', () async {
+    server.latestBuild = 2;
+    await AppUpdateService().refreshVersionInfo();
+    expect(AppUpdateService.info.value.installedBuild, 2);
+    expect(AppUpdateService.info.value.isLatest, isTrue);
+    expect(AppUpdateService.info.value.updateAvailable, isFalse);
+
+    server.latestBuild = 3;
+    await AppUpdateService().refreshVersionInfo();
+    expect(AppUpdateService.info.value.latestBuild, 3);
+    expect(AppUpdateService.info.value.updateAvailable, isTrue);
+    expect(AppUpdateService.info.value.isLatest, isFalse);
+  });
 }

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../../../../providers/auth_provider.dart';
 import '../../../../providers/vms_provider.dart';
+import '../../../../widgets/app_version_tile.dart';
 import '../screens/gate_scan_screen.dart';
 import '../screens/vms_kiosk_screen.dart';
 
@@ -259,10 +260,7 @@ class VmsDrawer extends StatelessWidget {
                     ),
                   ),
                   const SizedBox(height: 8),
-                  const Text(
-                    'Bharatlytics VMS v1.0.0 · Production Grade',
-                    style: TextStyle(fontSize: 9.5, color: Color(0xFF94A3B8), fontWeight: FontWeight.w600),
-                  ),
+                  const AppVersionTile(prefix: 'Bharatlytics VMS', compact: true),
                 ],
               ),
             ),

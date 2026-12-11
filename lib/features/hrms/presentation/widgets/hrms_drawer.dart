@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 import '../../../../providers/auth_provider.dart';
 import '../../../../providers/attendance_provider.dart';
 import '../../../../providers/employee_provider.dart';
+import '../../../../widgets/app_version_tile.dart';
 import '../../../../core/network/api_client.dart';
 import '../../../../core/services/offline_employee_service.dart';
 import '../../../employees/presentation/screens/employee_list_screen.dart';
@@ -311,10 +312,7 @@ class HrmsDrawer extends StatelessWidget {
                     ),
                   ),
                   const SizedBox(height: 8),
-                  const Text(
-                    'Bharatlytics HRMS v1.0.0 · Production Grade',
-                    style: TextStyle(fontSize: 9.5, color: Color(0xFF94A3B8), fontWeight: FontWeight.w600),
-                  ),
+                  const AppVersionTile(prefix: 'Bharatlytics HRMS', compact: true),
                 ],
               ),
             ),

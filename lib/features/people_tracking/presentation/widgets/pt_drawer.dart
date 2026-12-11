@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 
 import '../../../../providers/auth_provider.dart';
 import '../../../../providers/people_tracking_provider.dart';
+import '../../../../widgets/app_version_tile.dart';
 
 /// Side menu for the People Tracking & CCTV module. Mirrors VmsDrawer/HrmsDrawer.
 class PtDrawer extends StatelessWidget {
@@ -179,10 +180,7 @@ class PtDrawer extends StatelessWidget {
                     ),
                   ),
                   const SizedBox(height: 8),
-                  const Text(
-                    'Bharatlytics People Tracking v1.0.0',
-                    style: TextStyle(fontSize: 9.5, color: Color(0xFF94A3B8), fontWeight: FontWeight.w600),
-                  ),
+                  const AppVersionTile(prefix: 'Bharatlytics PT', compact: true),
                 ],
               ),
             ),
