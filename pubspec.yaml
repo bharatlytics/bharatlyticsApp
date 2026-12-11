@@ -2,7 +2,7 @@ name: bharatlytics_mobile
 description: Bharatlytics Enterprise Mobile Application for Edge AI Fleet, VMS, Smart CCTV Alerts & Field Operations.
 publish_to: 'none'
 # Raise the number after + for every APK you upload: devices only update to a higher build.
-version: 1.1.0+2
+version: 1.1.1+3
 
 environment:
   sdk: '>=3.0.0 <4.0.0'

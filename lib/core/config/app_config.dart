@@ -1,6 +1,6 @@
 class AppConfig {
   static const String appName = 'Bharatlytics Mobile';
-  static const String appVersion = '1.0.0';
+  static const String appVersion = '1.1.1';
 
   // Production Platform Base URL
   static const String baseUrl = 'https://app.bharatlytics.com/blgroup';
