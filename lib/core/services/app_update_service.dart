@@ -27,6 +27,7 @@ class AppUpdateService {
   static final ValueNotifier<String?> status = ValueNotifier<String?>(null);
 
   Timer? _timer;
+  Timer? _startupTimer;
   bool _busy = false;
   Map<String, dynamic>? _version;
 
@@ -64,13 +65,25 @@ class AppUpdateService {
       }
     });
     _timer ??= Timer.periodic(_interval, (_) => checkNow());
-    // Shortly after sign-in, not during it.
-    Timer(const Duration(seconds: 30), checkNow);
+    _startupTimer?.cancel();
+    // Run shortly after sign-in so users immediately see an available update.
+    _startupTimer = Timer(const Duration(seconds: 3), checkNow);
   }
 
   void stop() {
+    _startupTimer?.cancel();
+    _startupTimer = null;
     _timer?.cancel();
     _timer = null;
+    status.value = null;
+  }
+
+  /// Open Android "Install unknown apps" settings for this app.
+  Future<void> openInstallSettings() async {
+    if (!_supported) return;
+    try {
+      await _channel.invokeMethod('openInstallSettings');
+    } catch (_) {}
   }
 
   /// Ask the server for a newer build and install it. Safe to call often.
@@ -104,16 +117,23 @@ class AppUpdateService {
       }
       final expectedSize = (update['size'] as num?)?.toInt();
       if (!file.existsSync() || (expectedSize != null && file.lengthSync() != expectedSize)) {
-        status.value = 'Downloading version ${update['versionName']}…';
+        status.value = 'Update available (v${update['versionName']}) — downloading…';
         // The client's normal 12 s limits are for API calls, not a large file on a slow link.
         await ApiClient().dio.download(
           path,
           file.path,
           options: Options(receiveTimeout: const Duration(minutes: 10), sendTimeout: const Duration(minutes: 1)),
+          onReceiveProgress: (received, total) {
+            final denom = total > 0 ? total : (expectedSize ?? 0);
+            if (denom > 0) {
+              final pct = ((received / denom) * 100).clamp(0, 100).toInt();
+              status.value = 'Downloading v${update['versionName']} ($pct%)…';
+            }
+          },
         );
       }
 
-      status.value = 'Installing version ${update['versionName']}…';
+      status.value = 'Installing v${update['versionName']}…';
       final r = await _channel.invokeMethod<Map>('install', {'path': file.path, 'sha256': sha});
       final ok = r?['ok'] == true;
       if (!ok) {
